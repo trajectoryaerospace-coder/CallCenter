@@ -119,7 +119,6 @@
     .speaking .wave-bar:nth-child(6) { animation-delay: 0.08s; }
     .speaking .wave-bar:nth-child(7) { animation-delay: 0.28s; }
 
-    /* Keep toggle handle visible when inner dock collapses */
     #sidebarInner {
       transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
@@ -388,6 +387,16 @@
 
       <!-- Bottom Controls -->
       <footer class="relative z-30 pb-7 px-6 flex flex-col items-center gap-3">
+        <!-- Active Stop Buttons for Screen Share / Video -->
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button id="stopShareBtn" class="hidden-view px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-bold shadow-lg active:scale-95 transition">
+            STOP SCREEN SHARING
+          </button>
+          <button id="stopVideoBtn" class="hidden-view px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-bold shadow-lg active:scale-95 transition">
+            STOP VIDEO
+          </button>
+        </div>
+
         <button id="bottomMicBtn" class="w-16 h-16 rounded-full accent-bg text-white flex items-center justify-center shadow-xl active:scale-95 transition" title="Mute / Unmute Yourself">
           <svg class="mic-icon-on" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -543,6 +552,59 @@
     const defaultAvatar = (name = "U") =>
       `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=10b981&color=fff&size=256`;
 
+    // ---------- Sound Effects (Web Audio API) ----------
+    let audioCtx = null;
+    function getAudioContext() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) audioCtx = new Ctx();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    // Single 1-second beep when call connects
+    function playConnectBeep() {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+      gain.gain.setValueAtTime(0.14, now + 0.94);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.02);
+    }
+
+    // Double beep when call ends
+    function playEndCallDoubleBeep() {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [0, 0.22].forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(620, now + offset);
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.15, now + offset + 0.015);
+        gain.gain.setValueAtTime(0.15, now + offset + 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.15);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.16);
+      });
+    }
+
     let pc = null;
     let videoTransceiver = null;
     let isCaller = false;
@@ -558,6 +620,7 @@
     let lastHandledOfferSeq = 0;
     let lastHandledAnswerSeq = 0;
     let renegotiateSeq = 0;
+    let connectedBeepPlayed = false;
 
     let micMuted = false;
     let videoOn = false;
@@ -652,6 +715,19 @@
       syncRingLightUI();
     };
 
+    // ---------- Media Buttons & Stop Buttons Sync ----------
+    function syncMediaButtonsUI() {
+      const shareBtn = $("sideShareBtn");
+      shareBtn.style.backgroundColor = sharingScreen ? "#e11d48" : "rgba(128,128,128,0.16)";
+      shareBtn.style.color = sharingScreen ? "#ffffff" : "var(--text-main)";
+      $("stopShareBtn").classList.toggle("hidden-view", !sharingScreen);
+
+      const vidBtn = $("sideVideoBtn");
+      vidBtn.style.backgroundColor = videoOn ? "#e11d48" : "rgba(128,128,128,0.16)";
+      vidBtn.style.color = videoOn ? "#ffffff" : "var(--text-main)";
+      $("stopVideoBtn").classList.toggle("hidden-view", !videoOn);
+    }
+
     // ---------- Confirmation Modal ----------
     let pendingConfirm = null;
     function maybeConfirm(enabled, title, body, action) {
@@ -699,7 +775,6 @@
         return;
       }
 
-      // Check WebRTC RTT if connected
       if (pc && pc.connectionState === "connected") {
         try {
           const stats = await pc.getStats();
@@ -718,12 +793,11 @@
         } catch (_) {}
       }
 
-      // Fallback to Network Information API
       const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
       if (conn) {
-        if (conn.rtt && conn.rtt > 350 || conn.downlink && conn.downlink < 1) {
+        if ((conn.rtt && conn.rtt > 350) || (conn.downlink && conn.downlink < 1)) {
           setSignalBadge("Weak");
-        } else if (conn.rtt && conn.rtt > 150 || conn.downlink && conn.downlink < 4) {
+        } else if ((conn.rtt && conn.rtt > 150) || (conn.downlink && conn.downlink < 4)) {
           setSignalBadge("Medium");
         } else {
           setSignalBadge("Strong");
@@ -882,6 +956,7 @@
       lastHandledOfferSeq = 0;
       lastHandledAnswerSeq = 0;
       renegotiateSeq = 0;
+      connectedBeepPlayed = false;
       lastRemoteMediaState = { video: false, sharing: false };
 
       pc = new RTCPeerConnection(rtcConfig);
@@ -970,6 +1045,10 @@
         if (pc.connectionState === "connected") {
           $("callStateLabel").textContent = "Connected";
           $("soundwaves").classList.add("speaking");
+          if (!connectedBeepPlayed) {
+            connectedBeepPlayed = true;
+            playConnectBeep();
+          }
           startTimer();
         } else if (["disconnected", "failed", "closed"].includes(pc.connectionState)) {
           $("callStateLabel").textContent = "Disconnected";
@@ -988,6 +1067,7 @@
     // ---------- Start Call (Caller) ----------
     $("startCallBtn").onclick = async () => {
       try {
+        getAudioContext();
         $("homeError").classList.add("hidden-view");
         currentOtp = String(Math.floor(100000 + Math.random() * 900000));
         await initMedia();
@@ -1017,6 +1097,7 @@
             }
             $("otpBox").classList.add("hidden-view");
             syncMicUI();
+            syncMediaButtonsUI();
             syncRingLightUI();
             startSignalMonitor();
             showView("callView");
@@ -1046,6 +1127,7 @@
     // ---------- Pick Up Call (Callee) ----------
     $("pickupCallBtn").onclick = async () => {
       try {
+        getAudioContext();
         $("homeError").classList.add("hidden-view");
         const otp = $("pickupOtpInput").value.trim();
         if (otp.length !== 6) {
@@ -1085,6 +1167,7 @@
 
         if (data.callerMedia) updateRemoteMediaView(data.callerMedia);
         syncMicUI();
+        syncMediaButtonsUI();
         syncRingLightUI();
         startSignalMonitor();
         showView("callView");
@@ -1125,40 +1208,54 @@
       }
     }
 
+    async function enableCamera() {
+      if (videoOn) return;
+      cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const videoTrack = cameraStream.getVideoTracks()[0];
+      $("localVideo").srcObject = cameraStream;
+      $("localCamContainer").classList.remove("hidden-view");
+      videoOn = true;
+      syncMediaButtonsUI();
+      syncRingLightUI();
+      if (!sharingScreen) {
+        await setOutgoingVideoTrack(videoTrack);
+      }
+      await pushMyMediaState();
+    }
+
+    async function disableCamera() {
+      if (!videoOn) return;
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+      }
+      $("localVideo").srcObject = null;
+      $("localCamContainer").classList.add("hidden-view");
+      videoOn = false;
+      ringLightOn = false;
+      syncMediaButtonsUI();
+      syncRingLightUI();
+      if (!sharingScreen) {
+        await setOutgoingVideoTrack(null);
+      }
+      await pushMyMediaState();
+    }
+
     $("sideVideoBtn").onclick = () => {
-      maybeConfirm(
-        $("cfgConfirmVideo").checked,
-        videoOn ? "Turn Off Camera?" : "Turn On Camera?",
-        videoOn ? "Stop sending your video?" : "Start sharing your camera?",
-        async () => {
-          if (!videoOn) {
-            cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            const videoTrack = cameraStream.getVideoTracks()[0];
-            $("localVideo").srcObject = cameraStream;
-            $("localCamContainer").classList.remove("hidden-view");
-            videoOn = true;
-            syncRingLightUI();
-            if (!sharingScreen) {
-              await setOutgoingVideoTrack(videoTrack);
-            }
-            await pushMyMediaState();
-          } else {
-            if (cameraStream) {
-              cameraStream.getTracks().forEach(t => t.stop());
-              cameraStream = null;
-            }
-            $("localVideo").srcObject = null;
-            $("localCamContainer").classList.add("hidden-view");
-            videoOn = false;
-            ringLightOn = false;
-            syncRingLightUI();
-            if (!sharingScreen) {
-              await setOutgoingVideoTrack(null);
-            }
-            await pushMyMediaState();
-          }
-        }
-      );
+      if (!videoOn) {
+        maybeConfirm(
+          $("cfgConfirmVideo").checked,
+          "Turn On Camera?",
+          "Start sharing your camera?",
+          async () => { await enableCamera(); }
+        );
+      } else {
+        disableCamera().catch(() => {});
+      }
+    };
+
+    $("stopVideoBtn").onclick = () => {
+      disableCamera().catch(() => {});
     };
 
     async function stopScreenShare() {
@@ -1168,6 +1265,7 @@
       }
       sharingScreen = false;
       $("screenShareBanner").classList.add("hidden-view");
+      syncMediaButtonsUI();
       const fallbackCamTrack = videoOn && cameraStream ? cameraStream.getVideoTracks()[0] : null;
       await setOutgoingVideoTrack(fallbackCamTrack);
       await pushMyMediaState();
@@ -1183,6 +1281,7 @@
           const screenTrack = screenStream.getVideoTracks()[0];
           sharingScreen = true;
           $("screenShareBanner").classList.remove("hidden-view");
+          syncMediaButtonsUI();
           await setOutgoingVideoTrack(screenTrack);
           await pushMyMediaState();
           screenTrack.onended = () => {
@@ -1192,6 +1291,10 @@
           await stopScreenShare();
         }
       } catch (_) {}
+    };
+
+    $("stopShareBtn").onclick = () => {
+      stopScreenShare().catch(() => {});
     };
 
     $("sideEndCallBtn").onclick = () => {
@@ -1234,11 +1337,14 @@
       videoOn = false;
       sharingScreen = false;
       ringLightOn = false;
+      connectedBeepPlayed = false;
       lastRemoteMediaState = { video: false, sharing: false };
+      syncMediaButtonsUI();
       syncRingLightUI();
     }
 
     async function cleanupAndEnd(initiatedByMe) {
+      playEndCallDoubleBeep();
       const otpToWipe = currentOtp;
       const m = String(Math.floor(secondsElapsed / 60)).padStart(2, "0");
       const s = String(secondsElapsed % 60).padStart(2, "0");
@@ -1266,6 +1372,7 @@
 
     syncEarbudsUI();
     syncMicUI();
+    syncMediaButtonsUI();
     syncRingLightUI();
     updateRealSignalStrength();
   </script>
