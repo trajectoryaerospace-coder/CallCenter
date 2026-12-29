@@ -58,7 +58,6 @@
       transition: box-shadow 0.22s ease, border-color 0.22s ease;
     }
 
-    /* Full bright white border ring light */
     .phone-frame.ring-light-on::after {
       content: "";
       position: absolute;
@@ -120,11 +119,19 @@
     .speaking .wave-bar:nth-child(6) { animation-delay: 0.08s; }
     .speaking .wave-bar:nth-child(7) { animation-delay: 0.28s; }
 
-    #sidebarDock {
+    /* Keep toggle handle visible when inner dock collapses */
+    #sidebarInner {
       transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    #sidebarDock.collapsed {
+    #sidebarDock.collapsed #sidebarInner {
       transform: translateX(-100%);
+      pointer-events: none;
+    }
+    #sidebarDock.collapsed #sidebarToggleBtn {
+      transform: translateX(-64px);
+    }
+    #sidebarToggleBtn {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     #localCamContainer {
@@ -261,7 +268,7 @@
           </div>
 
           <div class="flex items-center gap-1.5">
-            <!-- Camera Ring Light Button (only visible when camera is on) -->
+            <!-- Camera Ring Light Button -->
             <button id="ringLightBtn" class="hidden-view px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 active:scale-95 transition border" style="background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.28);" title="Toggle White Border Light">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <circle cx="12" cy="12" r="5"></circle>
@@ -277,15 +284,16 @@
               <span>Light</span>
             </button>
 
-            <button id="signalBtn" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium active:scale-95 transition" style="background: rgba(128,128,128,0.14)" title="Signal Strength">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <!-- Live Signal Strength Indicator -->
+            <div id="signalBadge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium" style="background: rgba(128,128,128,0.14)" title="Live Connection Signal">
+              <svg id="signalIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
                 <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
                 <circle cx="12" cy="20" r="1" fill="currentColor"></circle>
               </svg>
               <span id="signalText">Strong</span>
-            </button>
+            </div>
 
             <button id="callSettingsBtn" class="w-8 h-8 rounded-full flex items-center justify-center active:scale-95 transition" style="background: rgba(128,128,128,0.14)" title="Settings">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -306,7 +314,7 @@
 
       <!-- Left Popping Sidebar -->
       <aside id="sidebarDock" class="fixed md:absolute left-0 top-1/2 -translate-y-1/2 z-30 flex items-center">
-        <div class="glass rounded-r-3xl p-2.5 flex flex-col items-center gap-3 shadow-2xl">
+        <div id="sidebarInner" class="glass rounded-r-3xl p-2.5 flex flex-col items-center gap-3 shadow-2xl">
           <button id="sideMicBtn" class="w-11 h-11 rounded-2xl flex items-center justify-center transition active:scale-95" title="Mic On/Off">
             <svg class="mic-icon-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -337,7 +345,7 @@
             </svg>
           </button>
 
-          <button id="sideShareBtn" class="w-11 h-11 rounded-2xl flex items-center justify-center transition active:scale-95" style="background: rgba(128,128,128,0.16)" title="Share Screen (No Confirm)">
+          <button id="sideShareBtn" class="w-11 h-11 rounded-2xl flex items-center justify-center transition active:scale-95" style="background: rgba(128,128,128,0.16)" title="Share Screen">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
               <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -352,7 +360,7 @@
           </button>
         </div>
 
-        <button id="sidebarToggleBtn" class="glass border-l-0 rounded-r-xl h-12 w-5 flex items-center justify-center text-xs font-bold shadow">
+        <button id="sidebarToggleBtn" class="glass border-l-0 rounded-r-xl h-12 w-5 flex items-center justify-center text-xs font-bold shadow" title="Toggle Sidebar">
           ‹
         </button>
       </aside>
@@ -544,6 +552,7 @@
     let remoteStream = null;
     let currentOtp = null;
     let timerInterval = null;
+    let statsInterval = null;
     let secondsElapsed = 0;
     let unsubscribers = [];
     let lastHandledOfferSeq = 0;
@@ -557,9 +566,6 @@
     let wearingEarbuds = false;
     let audioOutput = "Normal Speaker";
     let lastRemoteMediaState = { video: false, sharing: false };
-
-    const signalLevels = ["Strong", "Medium", "Weak"];
-    let signalIdx = 0;
 
     // ---------- LocalStorage Profile ----------
     const myNameInput = $("myNameInput");
@@ -666,17 +672,76 @@
       pendingConfirm = null;
     };
 
-    // ---------- Sidebar & Signal ----------
+    // ---------- Sidebar & Real Signal Monitor ----------
     $("sidebarToggleBtn").onclick = () => {
       const dock = $("sidebarDock");
       dock.classList.toggle("collapsed");
       $("sidebarToggleBtn").textContent = dock.classList.contains("collapsed") ? "›" : "‹";
     };
 
-    $("signalBtn").onclick = () => {
-      signalIdx = (signalIdx + 1) % signalLevels.length;
-      $("signalText").textContent = signalLevels[signalIdx];
-    };
+    function setSignalBadge(state) {
+      $("signalText").textContent = state;
+      const badge = $("signalBadge");
+      if (state === "Offline") {
+        badge.style.color = "#fb7185";
+      } else if (state === "Weak") {
+        badge.style.color = "#fbbf24";
+      } else if (state === "Medium") {
+        badge.style.color = "#38bdf8";
+      } else {
+        badge.style.color = "#34d399";
+      }
+    }
+
+    async function updateRealSignalStrength() {
+      if (!navigator.onLine) {
+        setSignalBadge("Offline");
+        return;
+      }
+
+      // Check WebRTC RTT if connected
+      if (pc && pc.connectionState === "connected") {
+        try {
+          const stats = await pc.getStats();
+          let rttMs = null;
+          stats.forEach((report) => {
+            if (report.type === "candidate-pair" && report.state === "succeeded" && typeof report.currentRoundTripTime === "number") {
+              rttMs = report.currentRoundTripTime * 1000;
+            }
+          });
+          if (rttMs !== null) {
+            if (rttMs < 150) setSignalBadge("Strong");
+            else if (rttMs < 350) setSignalBadge("Medium");
+            else setSignalBadge("Weak");
+            return;
+          }
+        } catch (_) {}
+      }
+
+      // Fallback to Network Information API
+      const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      if (conn) {
+        if (conn.rtt && conn.rtt > 350 || conn.downlink && conn.downlink < 1) {
+          setSignalBadge("Weak");
+        } else if (conn.rtt && conn.rtt > 150 || conn.downlink && conn.downlink < 4) {
+          setSignalBadge("Medium");
+        } else {
+          setSignalBadge("Strong");
+        }
+        return;
+      }
+
+      setSignalBadge("Strong");
+    }
+
+    function startSignalMonitor() {
+      clearInterval(statsInterval);
+      updateRealSignalStrength();
+      statsInterval = setInterval(updateRealSignalStrength, 2500);
+    }
+
+    window.addEventListener("online", updateRealSignalStrength);
+    window.addEventListener("offline", updateRealSignalStrength);
 
     // ---------- Sound Output Popup ----------
     $("sideAudioBtn").onclick = () => { $("audioPopupMsg").classList.add("hidden-view"); $("audioPopup").classList.remove("hidden-view"); };
@@ -784,7 +849,7 @@
       return { name, pfp };
     }
 
-    // ---------- WebRTC Setup (Mic Only with Echo Cancellation + Dedicated Video Transceiver) ----------
+    // ---------- WebRTC Setup ----------
     async function initMedia() {
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -822,7 +887,6 @@
       pc = new RTCPeerConnection(rtcConfig);
       localStream.getAudioTracks().forEach(track => pc.addTrack(track, localStream));
 
-      // Reserve a single permanent video transceiver on the caller side so toggling camera/screen share never leaves dead tracks
       if (isCaller) {
         videoTransceiver = pc.addTransceiver("video", { direction: "sendrecv" });
       }
@@ -856,8 +920,8 @@
       const peerCandPath = isCaller ? "calleeCandidates" : "callerCandidates";
 
       pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          push(ref(db, `calls/${currentOtp}/${myCandPath}`), event.candidate.toJSON());
+        if (event.candidate && currentOtp) {
+          push(ref(db, `calls/${currentOtp}/${myCandPath}`), event.candidate.toJSON()).catch(() => {});
         }
       };
 
@@ -902,6 +966,7 @@
       unsubscribers.push(unsubRemoteMedia);
 
       pc.onconnectionstatechange = () => {
+        updateRealSignalStrength();
         if (pc.connectionState === "connected") {
           $("callStateLabel").textContent = "Connected";
           $("soundwaves").classList.add("speaking");
@@ -914,7 +979,7 @@
 
       const unsubEnd = onValue(ref(db, `calls/${currentOtp}/ended`), (snap) => {
         if (snap.val() === true) {
-          cleanupAndEnd();
+          cleanupAndEnd(false);
         }
       });
       unsubscribers.push(unsubEnd);
@@ -953,6 +1018,7 @@
             $("otpBox").classList.add("hidden-view");
             syncMicUI();
             syncRingLightUI();
+            startSignalMonitor();
             showView("callView");
           }
         });
@@ -970,9 +1036,11 @@
     };
 
     $("cancelCallBtn").onclick = async () => {
-      if (currentOtp) await remove(ref(db, `calls/${currentOtp}`)).catch(() => {});
-      $("otpBox").classList.add("hidden-view");
+      const otpToDelete = currentOtp;
       cleanupStreams();
+      currentOtp = null;
+      $("otpBox").classList.add("hidden-view");
+      if (otpToDelete) await remove(ref(db, `calls/${otpToDelete}`)).catch(() => {});
     };
 
     // ---------- Pick Up Call (Callee) ----------
@@ -1003,7 +1071,6 @@
         }
 
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-        // Grab the caller's pre-created video transceiver so callee can also send camera/screen share cleanly
         videoTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === "video") || null;
         if (videoTransceiver) videoTransceiver.direction = "sendrecv";
 
@@ -1019,6 +1086,7 @@
         if (data.callerMedia) updateRemoteMediaView(data.callerMedia);
         syncMicUI();
         syncRingLightUI();
+        startSignalMonitor();
         showView("callView");
       } catch (err) {
         $("homeError").textContent = "Could not pick up call: " + err.message;
@@ -1105,13 +1173,12 @@
       await pushMyMediaState();
     }
 
-    // Screen sharing has NO confirmation dialog
     $("sideShareBtn").onclick = async () => {
       try {
         if (!sharingScreen) {
           screenStream = await navigator.mediaDevices.getDisplayMedia({
             video: true,
-            audio: false // Explicitly block internal/system audio capture
+            audio: false
           });
           const screenTrack = screenStream.getVideoTracks()[0];
           sharingScreen = true;
@@ -1133,14 +1200,17 @@
         "End Call?",
         "Are you sure you want to end this call?",
         async () => {
-          if (currentOtp) await update(ref(db, `calls/${currentOtp}`), { ended: true }).catch(() => {});
-          cleanupAndEnd();
+          if (currentOtp) {
+            await update(ref(db, `calls/${currentOtp}`), { ended: true }).catch(() => {});
+          }
+          cleanupAndEnd(true);
         }
       );
     };
 
     function cleanupStreams() {
       clearInterval(timerInterval);
+      clearInterval(statsInterval);
       unsubscribers.forEach(u => { try { u(); } catch {} });
       unsubscribers = [];
       if (pc) { pc.close(); pc = null; }
@@ -1158,6 +1228,8 @@
       $("screenShareBanner").classList.add("hidden-view");
       $("remoteShareBanner").classList.add("hidden-view");
       $("soundwaves").classList.remove("speaking");
+      $("sidebarDock").classList.remove("collapsed");
+      $("sidebarToggleBtn").textContent = "‹";
       micMuted = false;
       videoOn = false;
       sharingScreen = false;
@@ -1166,13 +1238,24 @@
       syncRingLightUI();
     }
 
-    function cleanupAndEnd() {
+    async function cleanupAndEnd(initiatedByMe) {
+      const otpToWipe = currentOtp;
       const m = String(Math.floor(secondsElapsed / 60)).padStart(2, "0");
       const s = String(secondsElapsed % 60).padStart(2, "0");
       $("endedDuration").textContent = `Duration: ${m}:${s}`;
       cleanupStreams();
       currentOtp = null;
       showView("endedView");
+
+      if (otpToWipe) {
+        if (initiatedByMe) {
+          setTimeout(() => {
+            remove(ref(db, `calls/${otpToWipe}`)).catch(() => {});
+          }, 800);
+        } else {
+          await remove(ref(db, `calls/${otpToWipe}`)).catch(() => {});
+        }
+      }
     }
 
     $("backHomeBtn").onclick = () => {
@@ -1184,6 +1267,7 @@
     syncEarbudsUI();
     syncMicUI();
     syncRingLightUI();
+    updateRealSignalStrength();
   </script>
 </body>
 </html>
