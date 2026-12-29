@@ -74,7 +74,6 @@
 
     .accent-bg { background-color: var(--accent); }
     .accent-text { color: var(--accent); }
-    .accent-ring { box-shadow: 0 0 0 3px var(--accent-soft); }
 
     /* Pulsing avatar rings */
     @keyframes pulseRing {
@@ -116,6 +115,43 @@
     }
     #sidebarDock.collapsed {
       transform: translateX(-100%);
+    }
+
+    /* Resizable local camera window */
+    #localCamContainer {
+      position: absolute;
+      top: 84px;
+      right: 16px;
+      width: 112px;
+      height: 164px;
+      min-width: 84px;
+      max-width: 260px;
+      min-height: 112px;
+      max-height: 360px;
+      z-index: 25;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+      background: #000;
+      touch-action: none;
+    }
+
+    #resizeCamHandle {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 24px;
+      height: 24px;
+      background: rgba(15, 23, 42, 0.78);
+      border-top-right-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: nesw-resize;
+      color: #fff;
+      font-size: 11px;
+      user-select: none;
     }
 
     .hidden-view { display: none !important; }
@@ -197,12 +233,15 @@
     <!-- ================= ACTIVE CALL SCREEN ================= -->
     <section id="callView" class="hidden-view relative flex-1 flex flex-col justify-between overflow-hidden">
 
-      <!-- Remote Video Background -->
-      <video id="remoteVideo" autoplay playsinline class="absolute inset-0 w-full h-full object-cover hidden-view bg-black"></video>
+      <!-- Remote Video / Screen Share Background -->
+      <video id="remoteVideo" autoplay playsinline class="absolute inset-0 w-full h-full object-contain hidden-view bg-black z-10"></video>
       <audio id="remoteAudio" autoplay playsinline></audio>
 
-      <!-- Self PiP Video -->
-      <video id="localVideo" autoplay playsinline muted class="hidden-view absolute top-20 right-4 w-24 h-36 rounded-2xl object-cover border-2 border-white/30 shadow-xl z-20 bg-black"></video>
+      <!-- Resizable Self Camera Window -->
+      <div id="localCamContainer" class="hidden-view">
+        <video id="localVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+        <div id="resizeCamHandle" title="Drag to resize camera window">⤢</div>
+      </div>
 
       <!-- Top Floating Status Bar -->
       <header class="relative z-30 px-4 pt-4">
@@ -215,7 +254,7 @@
           <div class="flex items-center gap-2">
             <!-- Wi-Fi Signal Indicator -->
             <button id="signalBtn" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium active:scale-95 transition" style="background: rgba(128,128,128,0.14)" title="Signal Strength">
-              <svg id="signalIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
                 <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
@@ -234,9 +273,12 @@
           </div>
         </div>
 
-        <!-- Screen Share Active Banner -->
+        <!-- Screen Share / Remote Share Banners -->
         <div id="screenShareBanner" class="hidden-view mt-2 mx-auto w-fit px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30">
           Sharing your screen
+        </div>
+        <div id="remoteShareBanner" class="hidden-view mt-2 mx-auto w-fit px-3 py-1 rounded-full text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30">
+          Caller is sharing screen
         </div>
       </header>
 
@@ -300,7 +342,7 @@
       </aside>
 
       <!-- Dead Center Caller Display -->
-      <main id="centerCaller" class="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center">
+      <main id="centerCaller" class="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center transition-opacity duration-200">
         <div class="relative w-36 h-36 mb-5 flex items-center justify-center">
           <div class="pulse-ring"></div>
           <div class="pulse-ring delay"></div>
@@ -490,8 +532,12 @@
 
     // ---------- State ----------
     let pc = null;
+    let isCaller = false;
+    let makingOffer = false;
     let localStream = null;
+    let cameraStream = null;
     let screenStream = null;
+    let remoteStream = null;
     let currentOtp = null;
     let timerInterval = null;
     let secondsElapsed = 0;
@@ -628,15 +674,64 @@
       };
     });
 
+    // ---------- Resizable Camera Window ----------
+    const camBox = $("localCamContainer");
+    const resizeHandle = $("resizeCamHandle");
+    let resizing = false;
+    let startX = 0, startY = 0, startW = 0, startH = 0;
+
+    resizeHandle.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      resizing = true;
+      resizeHandle.setPointerCapture(e.pointerId);
+      startX = e.clientX;
+      startY = e.clientY;
+      startW = camBox.offsetWidth;
+      startH = camBox.offsetHeight;
+    });
+
+    resizeHandle.addEventListener("pointermove", (e) => {
+      if (!resizing) return;
+      const dx = startX - e.clientX; // dragging left increases width
+      const dy = e.clientY - startY; // dragging down increases height
+      const nextW = Math.min(260, Math.max(84, startW + dx));
+      const nextH = Math.min(360, Math.max(112, startH + dy));
+      camBox.style.width = `${nextW}px`;
+      camBox.style.height = `${nextH}px`;
+    });
+
+    resizeHandle.addEventListener("pointerup", () => { resizing = false; });
+    resizeHandle.addEventListener("pointercancel", () => { resizing = false; });
+
     // ---------- UI Sync ----------
     function syncMicUI() {
-      const btns = [$("sideMicBtn"), $("bottomMicBtn")];
-      btns.forEach(btn => {
+      [$("sideMicBtn"), $("bottomMicBtn")].forEach(btn => {
         btn.querySelector(".mic-icon-on").classList.toggle("hidden-view", micMuted);
         btn.querySelector(".mic-icon-off").classList.toggle("hidden-view", !micMuted);
         btn.style.backgroundColor = micMuted ? "#e11d48" : "var(--accent)";
         btn.style.color = "#fff";
       });
+    }
+
+    function updateRemoteMediaView(mediaState) {
+      const hasRemoteVideo = Boolean(mediaState?.video || mediaState?.sharing);
+      const hasLiveRemoteVideoTrack = remoteStream
+        ? remoteStream.getVideoTracks().some(t => t.readyState === "live" && !t.muted)
+        : false;
+
+      const showVideo = hasRemoteVideo || hasLiveRemoteVideoTrack;
+      $("remoteVideo").classList.toggle("hidden-view", !showVideo);
+      $("centerCaller").classList.toggle("opacity-0", showVideo);
+      $("remoteShareBanner").classList.toggle("hidden-view", !Boolean(mediaState?.sharing));
+    }
+
+    async function pushMyMediaState() {
+      if (!currentOtp) return;
+      const peerKey = isCaller ? "callerMedia" : "calleeMedia";
+      await update(ref(db, `calls/${currentOtp}/${peerKey}`), {
+        video: videoOn,
+        sharing: sharingScreen
+      }).catch(() => {});
     }
 
     function startTimer() {
@@ -663,33 +758,48 @@
       return { name, pfp };
     }
 
-    // ---------- WebRTC Setup ----------
+    // ---------- WebRTC Setup & Renegotiation ----------
     async function initMedia() {
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       localStream.getAudioTracks().forEach(t => (t.enabled = !micMuted));
       return localStream;
     }
 
-    function setupPeerConnection(callRef, isCaller) {
+    async function renegotiate() {
+      if (!pc || !currentOtp) return;
+      try {
+        makingOffer = true;
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await update(ref(db, `calls/${currentOtp}`), {
+          offer: { type: offer.type, sdp: offer.sdp },
+          offerSender: isCaller ? "caller" : "callee"
+        });
+      } finally {
+        makingOffer = false;
+      }
+    }
+
+    function setupPeerConnection(callerRole) {
+      isCaller = callerRole;
       pc = new RTCPeerConnection(rtcConfig);
       localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
-      const remoteStream = new MediaStream();
+      remoteStream = new MediaStream();
       $("remoteAudio").srcObject = remoteStream;
       $("remoteVideo").srcObject = remoteStream;
 
       pc.ontrack = (event) => {
-        event.streams[0].getTracks().forEach(track => {
-          remoteStream.addTrack(track);
-          if (track.kind === "video") {
-            $("remoteVideo").classList.remove("hidden-view");
-            $("centerCaller").classList.add("opacity-0");
-            track.onended = () => {
-              $("remoteVideo").classList.add("hidden-view");
-              $("centerCaller").classList.remove("opacity-0");
-            };
+        const stream = event.streams[0] || remoteStream;
+        stream.getTracks().forEach(track => {
+          if (!remoteStream.getTracks().some(t => t.id === track.id)) {
+            remoteStream.addTrack(track);
           }
+          track.onended = () => updateRemoteMediaView();
+          track.onmute = () => updateRemoteMediaView();
+          track.onunmute = () => updateRemoteMediaView();
         });
+        updateRemoteMediaView();
       };
 
       const myCandPath = isCaller ? "callerCandidates" : "calleeCandidates";
@@ -709,6 +819,34 @@
       });
       unsubscribers.push(unsubCand);
 
+      // Listen for renegotiated offers from remote peer
+      const unsubRenegOffer = onValue(ref(db, `calls/${currentOtp}/offer`), async (snap) => {
+        const offer = snap.val();
+        const callSnap = await get(ref(db, `calls/${currentOtp}`));
+        const callData = callSnap.val();
+        if (!offer || !pc || !callData?.answer) return;
+        const sender = callData.offerSender || "caller";
+        const iAmSender = (isCaller && sender === "caller") || (!isCaller && sender === "callee");
+        if (iAmSender || makingOffer) return;
+
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await update(ref(db, `calls/${currentOtp}`), {
+            answer: { type: answer.type, sdp: answer.sdp }
+          });
+        } catch (_) {}
+      });
+      unsubscribers.push(unsubRenegOffer);
+
+      // Listen for remote media flags (camera / screen share)
+      const remoteMediaKey = isCaller ? "calleeMedia" : "callerMedia";
+      const unsubRemoteMedia = onValue(ref(db, `calls/${currentOtp}/${remoteMediaKey}`), (snap) => {
+        updateRemoteMediaView(snap.val());
+      });
+      unsubscribers.push(unsubRemoteMedia);
+
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") {
           $("callStateLabel").textContent = "Connected";
@@ -720,7 +858,6 @@
         }
       };
 
-      // Listen for call end
       const unsubEnd = onValue(ref(db, `calls/${currentOtp}/ended`), (snap) => {
         if (snap.val() === true) {
           cleanupAndEnd();
@@ -735,15 +872,16 @@
         $("homeError").classList.add("hidden-view");
         currentOtp = String(Math.floor(100000 + Math.random() * 900000));
         await initMedia();
-        const callRef = ref(db, `calls/${currentOtp}`);
-        setupPeerConnection(callRef, true);
+        setupPeerConnection(true);
 
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
-        await set(callRef, {
+        await set(ref(db, `calls/${currentOtp}`), {
           offer: { type: offer.type, sdp: offer.sdp },
+          offerSender: "caller",
           callerProfile: getMyProfile(),
+          callerMedia: { video: false, sharing: false },
           ended: false
         });
 
@@ -803,7 +941,7 @@
 
         currentOtp = otp;
         await initMedia();
-        setupPeerConnection(ref(db, `calls/${otp}`), false);
+        setupPeerConnection(false);
 
         if (data.callerProfile) {
           $("remoteName").textContent = data.callerProfile.name || "Caller";
@@ -816,9 +954,11 @@
 
         await update(ref(db, `calls/${otp}`), {
           answer: { type: answer.type, sdp: answer.sdp },
-          calleeProfile: getMyProfile()
+          calleeProfile: getMyProfile(),
+          calleeMedia: { video: false, sharing: false }
         });
 
+        if (data.callerMedia) updateRemoteMediaView(data.callerMedia);
         syncMicUI();
         showView("callView");
       } catch (err) {
@@ -844,6 +984,20 @@
     $("sideMicBtn").onclick = toggleMic;
     $("bottomMicBtn").onclick = toggleMic;
 
+    async function setOutgoingVideoTrack(track) {
+      if (!pc) return;
+      const sender = pc.getSenders().find(s => s.track && s.track.kind === "video");
+      if (track && sender) {
+        await sender.replaceTrack(track);
+      } else if (track && !sender) {
+        pc.addTrack(track, localStream);
+        await renegotiate();
+      } else if (!track && sender) {
+        pc.removeTrack(sender);
+        await renegotiate();
+      }
+    }
+
     $("sideVideoBtn").onclick = () => {
       maybeConfirm(
         $("cfgConfirmVideo").checked,
@@ -851,24 +1005,43 @@
         videoOn ? "Stop sending your video?" : "Start sharing your camera?",
         async () => {
           if (!videoOn) {
-            const camStream = await navigator.mediaDevices.getUserMedia({ video: true });
-            const videoTrack = camStream.getVideoTracks()[0];
-            const sender = pc.getSenders().find(s => s.track && s.track.kind === "video");
-            if (sender) sender.replaceTrack(videoTrack);
-            else pc.addTrack(videoTrack, localStream);
-            $("localVideo").srcObject = camStream;
-            $("localVideo").classList.remove("hidden-view");
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            const videoTrack = cameraStream.getVideoTracks()[0];
+            $("localVideo").srcObject = cameraStream;
+            $("localCamContainer").classList.remove("hidden-view");
             videoOn = true;
+            if (!sharingScreen) {
+              await setOutgoingVideoTrack(videoTrack);
+            }
+            await pushMyMediaState();
           } else {
-            const src = $("localVideo").srcObject;
-            if (src) src.getTracks().forEach(t => t.stop());
+            if (cameraStream) {
+              cameraStream.getTracks().forEach(t => t.stop());
+              cameraStream = null;
+            }
             $("localVideo").srcObject = null;
-            $("localVideo").classList.add("hidden-view");
+            $("localCamContainer").classList.add("hidden-view");
             videoOn = false;
+            if (!sharingScreen) {
+              await setOutgoingVideoTrack(null);
+            }
+            await pushMyMediaState();
           }
         }
       );
     };
+
+    async function stopScreenShare() {
+      if (screenStream) {
+        screenStream.getTracks().forEach(t => t.stop());
+        screenStream = null;
+      }
+      sharingScreen = false;
+      $("screenShareBanner").classList.add("hidden-view");
+      const fallbackCamTrack = videoOn && cameraStream ? cameraStream.getVideoTracks()[0] : null;
+      await setOutgoingVideoTrack(fallbackCamTrack);
+      await pushMyMediaState();
+    }
 
     $("sideShareBtn").onclick = () => {
       maybeConfirm(
@@ -879,19 +1052,15 @@
           if (!sharingScreen) {
             screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
             const screenTrack = screenStream.getVideoTracks()[0];
-            const sender = pc.getSenders().find(s => s.track && s.track.kind === "video");
-            if (sender) sender.replaceTrack(screenTrack);
-            else pc.addTrack(screenTrack, localStream);
-            $("screenShareBanner").classList.remove("hidden-view");
             sharingScreen = true;
+            $("screenShareBanner").classList.remove("hidden-view");
+            await setOutgoingVideoTrack(screenTrack);
+            await pushMyMediaState();
             screenTrack.onended = () => {
-              sharingScreen = false;
-              $("screenShareBanner").classList.add("hidden-view");
+              stopScreenShare().catch(() => {});
             };
           } else {
-            if (screenStream) screenStream.getTracks().forEach(t => t.stop());
-            sharingScreen = false;
-            $("screenShareBanner").classList.add("hidden-view");
+            await stopScreenShare();
           }
         }
       );
@@ -915,18 +1084,22 @@
       unsubscribers = [];
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+      if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
       if (screenStream) { screenStream.getTracks().forEach(t => t.stop()); screenStream = null; }
-      const lv = $("localVideo").srcObject;
-      if (lv) lv.getTracks().forEach(t => t.stop());
+      remoteStream = null;
       $("localVideo").srcObject = null;
-      $("localVideo").classList.add("hidden-view");
+      $("remoteVideo").srcObject = null;
+      $("remoteAudio").srcObject = null;
+      $("localCamContainer").classList.add("hidden-view");
       $("remoteVideo").classList.add("hidden-view");
       $("centerCaller").classList.remove("opacity-0");
       $("screenShareBanner").classList.add("hidden-view");
+      $("remoteShareBanner").classList.add("hidden-view");
       $("soundwaves").classList.remove("speaking");
       micMuted = false;
       videoOn = false;
       sharingScreen = false;
+      makingOffer = false;
     }
 
     function cleanupAndEnd() {
