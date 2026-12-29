@@ -55,6 +55,19 @@
       display: flex;
       flex-direction: column;
       box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65);
+      transition: box-shadow 0.22s ease, border-color 0.22s ease;
+    }
+
+    /* Full bright white border ring light */
+    .phone-frame.ring-light-on::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 18px solid #ffffff;
+      border-radius: inherit;
+      box-shadow: inset 0 0 28px 10px rgba(255, 255, 255, 0.95), 0 0 36px 8px rgba(255, 255, 255, 0.9);
+      pointer-events: none;
+      z-index: 60;
     }
 
     @media (min-width: 500px) {
@@ -154,7 +167,7 @@
   </style>
 </head>
 <body data-theme="dark" data-accent="emerald">
-  <div class="phone-frame">
+  <div id="phoneFrame" class="phone-frame">
 
     <!-- ================= HOME SCREEN ================= -->
     <section id="homeView" class="flex-1 flex flex-col justify-between p-6 overflow-y-auto">
@@ -241,13 +254,29 @@
 
       <!-- Top Floating Status Bar -->
       <header class="relative z-30 px-4 pt-4">
-        <div class="glass rounded-full px-4 py-2.5 flex items-center justify-between gap-3">
+        <div class="glass rounded-full px-4 py-2.5 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="w-2 h-2 rounded-full accent-bg animate-pulse"></span>
             <span id="callTimer" class="font-mono text-sm font-semibold">00:00</span>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
+            <!-- Camera Ring Light Button (only visible when camera is on) -->
+            <button id="ringLightBtn" class="hidden-view px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 active:scale-95 transition border" style="background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.28);" title="Toggle White Border Light">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="12" cy="12" r="5"></circle>
+                <line x1="12" y1="1" x2="12" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="23"></line>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                <line x1="1" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="12" x2="23" y2="12"></line>
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+              </svg>
+              <span>Light</span>
+            </button>
+
             <button id="signalBtn" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium active:scale-95 transition" style="background: rgba(128,128,128,0.14)" title="Signal Strength">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
@@ -308,7 +337,7 @@
             </svg>
           </button>
 
-          <button id="sideShareBtn" class="w-11 h-11 rounded-2xl flex items-center justify-center transition active:scale-95" style="background: rgba(128,128,128,0.16)" title="Share Screen">
+          <button id="sideShareBtn" class="w-11 h-11 rounded-2xl flex items-center justify-center transition active:scale-95" style="background: rgba(128,128,128,0.16)" title="Share Screen (No Confirm)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
               <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -471,10 +500,6 @@
           <span>Toggling Video</span>
           <input id="cfgConfirmVideo" type="checkbox" class="w-4 h-4 accent-emerald-500" checked />
         </label>
-        <label class="flex items-center justify-between py-2 text-sm">
-          <span>Sharing Screen</span>
-          <input id="cfgConfirmShare" type="checkbox" class="w-4 h-4 accent-emerald-500" checked />
-        </label>
       </div>
     </div>
 
@@ -511,6 +536,7 @@
       `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=10b981&color=fff&size=256`;
 
     let pc = null;
+    let videoTransceiver = null;
     let isCaller = false;
     let localStream = null;
     let cameraStream = null;
@@ -527,8 +553,10 @@
     let micMuted = false;
     let videoOn = false;
     let sharingScreen = false;
+    let ringLightOn = false;
     let wearingEarbuds = false;
     let audioOutput = "Normal Speaker";
+    let lastRemoteMediaState = { video: false, sharing: false };
 
     const signalLevels = ["Strong", "Medium", "Weak"];
     let signalIdx = 0;
@@ -603,6 +631,20 @@
 
     $("earbudsTogglePopup").onchange = (e) => { wearingEarbuds = e.target.checked; syncEarbudsUI(); };
     $("earbudsToggleSettings").onchange = (e) => { wearingEarbuds = e.target.checked; syncEarbudsUI(); };
+
+    // ---------- Ring Light Toggle ----------
+    function syncRingLightUI() {
+      $("phoneFrame").classList.toggle("ring-light-on", ringLightOn && videoOn);
+      const btn = $("ringLightBtn");
+      btn.classList.toggle("hidden-view", !videoOn);
+      btn.style.background = ringLightOn ? "#ffffff" : "rgba(255,255,255,0.14)";
+      btn.style.color = ringLightOn ? "#0f172a" : "var(--text-main)";
+    }
+
+    $("ringLightBtn").onclick = () => {
+      ringLightOn = !ringLightOn;
+      syncRingLightUI();
+    };
 
     // ---------- Confirmation Modal ----------
     let pendingConfirm = null;
@@ -695,18 +737,17 @@
     }
 
     function updateRemoteMediaView(mediaState) {
-      const hasRemoteFlag = Boolean(mediaState?.video || mediaState?.sharing);
-      const hasLiveVideoTrack = remoteStream
-        ? remoteStream.getVideoTracks().some(t => t.readyState === "live" && !t.muted)
-        : false;
+      if (mediaState) lastRemoteMediaState = mediaState;
+      const showVideo = Boolean(lastRemoteMediaState.video || lastRemoteMediaState.sharing);
 
-      const showVideo = hasRemoteFlag || hasLiveVideoTrack;
       $("remoteVideo").classList.toggle("hidden-view", !showVideo);
       $("centerCaller").classList.toggle("opacity-0", showVideo);
-      $("remoteShareBanner").classList.toggle("hidden-view", !Boolean(mediaState?.sharing));
+      $("remoteShareBanner").classList.toggle("hidden-view", !Boolean(lastRemoteMediaState.sharing));
 
-      if (showVideo && $("remoteVideo").srcObject) {
-        $("remoteVideo").play().catch(() => {});
+      if (showVideo && remoteStream) {
+        const rv = $("remoteVideo");
+        if (rv.srcObject !== remoteStream) rv.srcObject = remoteStream;
+        rv.play().catch(() => {});
       }
     }
 
@@ -743,9 +784,16 @@
       return { name, pfp };
     }
 
-    // ---------- WebRTC Setup & Renegotiation ----------
+    // ---------- WebRTC Setup (Mic Only with Echo Cancellation + Dedicated Video Transceiver) ----------
     async function initMedia() {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      });
       localStream.getAudioTracks().forEach(t => (t.enabled = !micMuted));
       return localStream;
     }
@@ -769,35 +817,39 @@
       lastHandledOfferSeq = 0;
       lastHandledAnswerSeq = 0;
       renegotiateSeq = 0;
+      lastRemoteMediaState = { video: false, sharing: false };
 
       pc = new RTCPeerConnection(rtcConfig);
-      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+      localStream.getAudioTracks().forEach(track => pc.addTrack(track, localStream));
+
+      // Reserve a single permanent video transceiver on the caller side so toggling camera/screen share never leaves dead tracks
+      if (isCaller) {
+        videoTransceiver = pc.addTransceiver("video", { direction: "sendrecv" });
+      }
 
       remoteStream = new MediaStream();
       $("remoteAudio").srcObject = remoteStream;
       $("remoteVideo").srcObject = remoteStream;
 
       pc.ontrack = (event) => {
-        const stream = event.streams[0];
-        if (stream) {
-          stream.getTracks().forEach(track => {
-            if (!remoteStream.getTracks().some(t => t.id === track.id)) {
-              remoteStream.addTrack(track);
-            }
-            track.onended = () => updateRemoteMediaView();
-            track.onmute = () => updateRemoteMediaView();
-            track.onunmute = () => {
-              $("remoteVideo").srcObject = remoteStream;
-              $("remoteVideo").play().catch(() => {});
-              updateRemoteMediaView();
-            };
-          });
-        } else if (event.track && !remoteStream.getTracks().some(t => t.id === event.track.id)) {
-          remoteStream.addTrack(event.track);
+        const track = event.track;
+        if (track.kind === "audio") {
+          remoteStream.getAudioTracks().forEach(t => remoteStream.removeTrack(t));
+          remoteStream.addTrack(track);
+          $("remoteAudio").srcObject = remoteStream;
+          $("remoteAudio").play().catch(() => {});
+        } else if (track.kind === "video") {
+          remoteStream.getVideoTracks().forEach(t => remoteStream.removeTrack(t));
+          remoteStream.addTrack(track);
+          $("remoteVideo").srcObject = remoteStream;
+          $("remoteVideo").play().catch(() => {});
+          track.onunmute = () => {
+            $("remoteVideo").srcObject = remoteStream;
+            $("remoteVideo").play().catch(() => {});
+            updateRemoteMediaView();
+          };
+          updateRemoteMediaView();
         }
-        $("remoteVideo").srcObject = remoteStream;
-        $("remoteVideo").play().catch(() => {});
-        updateRemoteMediaView();
       };
 
       const myCandPath = isCaller ? "callerCandidates" : "calleeCandidates";
@@ -817,7 +869,6 @@
       });
       unsubscribers.push(unsubCand);
 
-      // Handle incoming renegotiation offers & answers cleanly
       const unsubReneg = onValue(ref(db, `calls/${currentOtp}/renegotiation`), async (snap) => {
         const reneg = snap.val();
         if (!reneg || !pc) return;
@@ -901,6 +952,7 @@
             }
             $("otpBox").classList.add("hidden-view");
             syncMicUI();
+            syncRingLightUI();
             showView("callView");
           }
         });
@@ -951,6 +1003,10 @@
         }
 
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+        // Grab the caller's pre-created video transceiver so callee can also send camera/screen share cleanly
+        videoTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === "video") || null;
+        if (videoTransceiver) videoTransceiver.direction = "sendrecv";
+
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
@@ -962,6 +1018,7 @@
 
         if (data.callerMedia) updateRemoteMediaView(data.callerMedia);
         syncMicUI();
+        syncRingLightUI();
         showView("callView");
       } catch (err) {
         $("homeError").textContent = "Could not pick up call: " + err.message;
@@ -988,14 +1045,14 @@
 
     async function setOutgoingVideoTrack(track) {
       if (!pc) return;
-      const sender = pc.getSenders().find(s => s.track && s.track.kind === "video");
-      if (track && sender) {
-        await sender.replaceTrack(track);
-      } else if (track && !sender) {
-        pc.addTrack(track, localStream);
-        await sendRenegotiationOffer();
-      } else if (!track && sender) {
-        pc.removeTrack(sender);
+      if (!videoTransceiver) {
+        videoTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === "video") || null;
+      }
+      if (videoTransceiver) {
+        await videoTransceiver.sender.replaceTrack(track);
+        videoTransceiver.direction = "sendrecv";
+      } else if (track) {
+        videoTransceiver = pc.addTransceiver(track, { direction: "sendrecv", streams: [localStream] });
         await sendRenegotiationOffer();
       }
     }
@@ -1007,11 +1064,12 @@
         videoOn ? "Stop sending your video?" : "Start sharing your camera?",
         async () => {
           if (!videoOn) {
-            cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
             const videoTrack = cameraStream.getVideoTracks()[0];
             $("localVideo").srcObject = cameraStream;
             $("localCamContainer").classList.remove("hidden-view");
             videoOn = true;
+            syncRingLightUI();
             if (!sharingScreen) {
               await setOutgoingVideoTrack(videoTrack);
             }
@@ -1024,6 +1082,8 @@
             $("localVideo").srcObject = null;
             $("localCamContainer").classList.add("hidden-view");
             videoOn = false;
+            ringLightOn = false;
+            syncRingLightUI();
             if (!sharingScreen) {
               await setOutgoingVideoTrack(null);
             }
@@ -1045,27 +1105,26 @@
       await pushMyMediaState();
     }
 
-    $("sideShareBtn").onclick = () => {
-      maybeConfirm(
-        $("cfgConfirmShare").checked,
-        sharingScreen ? "Stop Screen Share?" : "Share Screen?",
-        sharingScreen ? "Stop sharing your screen?" : "Share your screen with the caller?",
-        async () => {
-          if (!sharingScreen) {
-            screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-            const screenTrack = screenStream.getVideoTracks()[0];
-            sharingScreen = true;
-            $("screenShareBanner").classList.remove("hidden-view");
-            await setOutgoingVideoTrack(screenTrack);
-            await pushMyMediaState();
-            screenTrack.onended = () => {
-              stopScreenShare().catch(() => {});
-            };
-          } else {
-            await stopScreenShare();
-          }
+    // Screen sharing has NO confirmation dialog
+    $("sideShareBtn").onclick = async () => {
+      try {
+        if (!sharingScreen) {
+          screenStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: false // Explicitly block internal/system audio capture
+          });
+          const screenTrack = screenStream.getVideoTracks()[0];
+          sharingScreen = true;
+          $("screenShareBanner").classList.remove("hidden-view");
+          await setOutgoingVideoTrack(screenTrack);
+          await pushMyMediaState();
+          screenTrack.onended = () => {
+            stopScreenShare().catch(() => {});
+          };
+        } else {
+          await stopScreenShare();
         }
-      );
+      } catch (_) {}
     };
 
     $("sideEndCallBtn").onclick = () => {
@@ -1085,6 +1144,7 @@
       unsubscribers.forEach(u => { try { u(); } catch {} });
       unsubscribers = [];
       if (pc) { pc.close(); pc = null; }
+      videoTransceiver = null;
       if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
       if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
       if (screenStream) { screenStream.getTracks().forEach(t => t.stop()); screenStream = null; }
@@ -1101,6 +1161,9 @@
       micMuted = false;
       videoOn = false;
       sharingScreen = false;
+      ringLightOn = false;
+      lastRemoteMediaState = { video: false, sharing: false };
+      syncRingLightUI();
     }
 
     function cleanupAndEnd() {
@@ -1120,6 +1183,7 @@
 
     syncEarbudsUI();
     syncMicUI();
+    syncRingLightUI();
   </script>
 </body>
 </html>
